@@ -48,3 +48,54 @@ export function seatLabel(key: SeatKey): string {
   const { r, c } = parseSeat(key);
   return `前から${r + 1}番目・左から${c + 1}番目`;
 }
+
+export const MAX_COLS = 12;
+
+/** 行 r で使える席の数 */
+export function rowSeatCount(layout: Layout, r: number): number {
+  const disabled = new Set(layout.disabled);
+  let n = 0;
+  for (let c = 0; c < layout.cols; c++) if (!disabled.has(seatKey(r, c))) n++;
+  return n;
+}
+
+/** 行 r で使える席のうち一番右の列。なければ -1 */
+function lastEnabledCol(layout: Layout, r: number): number {
+  const disabled = new Set(layout.disabled);
+  for (let c = layout.cols - 1; c >= 0; c--) if (!disabled.has(seatKey(r, c))) return c;
+  return -1;
+}
+
+/**
+ * 行 r の右端に1席足す。右に使わない席があればそれを使う席にし、
+ * なければ列を1つ増やす（ほかの行の新しい席は「使わない席」にする）。
+ * 列がもう増やせなければ null。
+ */
+export function addSeatToRow(layout: Layout, r: number): Layout | null {
+  const c = lastEnabledCol(layout, r) + 1;
+  if (c < layout.cols) {
+    return { ...layout, disabled: layout.disabled.filter((k) => k !== seatKey(r, c)) };
+  }
+  if (layout.cols >= MAX_COLS) return null;
+  const added = Array.from({ length: layout.rows }, (_, i) => i)
+    .filter((i) => i !== r)
+    .map((i) => seatKey(i, layout.cols));
+  return { ...layout, cols: layout.cols + 1, disabled: [...layout.disabled, ...added] };
+}
+
+/**
+ * 行 r の右端の席を1つ減らす（その行の最後の1席は減らさない）。
+ * どの行でも使っていない右端の列は詰める。減らせなければ null。
+ */
+export function removeSeatFromRow(layout: Layout, r: number): { layout: Layout; removed: SeatKey } | null {
+  if (rowSeatCount(layout, r) <= 1) return null;
+  const removed = seatKey(r, lastEnabledCol(layout, r));
+  let next: Layout = { ...layout, disabled: [...layout.disabled, removed] };
+  while (next.cols > 1) {
+    const last = next.cols - 1;
+    const col = Array.from({ length: next.rows }, (_, i) => seatKey(i, last));
+    if (!col.every((k) => next.disabled.includes(k))) break;
+    next = { ...next, cols: last, disabled: next.disabled.filter((k) => !col.includes(k)) };
+  }
+  return { layout: next, removed };
+}

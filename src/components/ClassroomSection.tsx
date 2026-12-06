@@ -1,11 +1,13 @@
-import { CheckIcon, LayoutGridIcon, MousePointerClickIcon, TriangleAlertIcon } from 'lucide-react';
+import { useState } from 'react';
+import { CheckIcon, ChevronRightIcon, LayoutGridIcon, MinusIcon, MousePointerClickIcon, PlusIcon, TriangleAlertIcon } from 'lucide-react';
 import { useStore } from '../state/store';
-import { enabledSeats } from '../logic/geometry';
+import { addSeatToRow, enabledSeats, rowSeatCount } from '../logic/geometry';
 import { Hint, Section } from './Section';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 
 export const clamp = (n: number, lo: number, hi: number) =>
   Math.min(hi, Math.max(lo, Number.isFinite(n) ? n : lo));
@@ -57,6 +59,8 @@ export function ClassroomSection({ editingSeats, onEditingSeatsChange }: Props) 
           </div>
         </div>
       </div>
+
+      <RowSeatCounts />
 
       <div className="flex flex-col gap-2">
         <Label>教卓の位置</Label>
@@ -114,5 +118,55 @@ export function ClassroomSection({ editingSeats, onEditingSeatsChange }: Props) 
       </Button>
       <Hint>座席表で空いている席をタップしても、使う／使わないを切り替えられます。</Hint>
     </Section>
+  );
+}
+
+/** 行ごとの席数。特定の行だけ席を増やしたり減らしたりする */
+function RowSeatCounts() {
+  const { state, dispatch } = useStore();
+  const { layout } = state;
+  const [open, setOpen] = useState(false);
+  const counts = Array.from({ length: layout.rows }, (_, r) => rowSeatCount(layout, r));
+  const uneven = counts.some((n) => n !== layout.cols);
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger className="group flex items-center gap-1.5 rounded-md text-sm font-medium outline-none hover:text-primary focus-visible:ring-3 focus-visible:ring-ring/50">
+        <ChevronRightIcon className="size-4 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-90" />
+        行ごとの席数
+        {uneven && <span className="text-xs font-normal text-muted-foreground">（行によって違う）</span>}
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <ul className="mt-2 flex flex-col divide-y rounded-lg border">
+          {counts.map((n, r) => (
+            <li key={r} className="flex items-center justify-between gap-2 py-1 pr-1.5 pl-3 text-sm">
+              <span>前から{r + 1}番目</span>
+              <span className="flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`前から${r + 1}番目の行の席を減らす`}
+                  disabled={n <= 1}
+                  onClick={() => dispatch({ type: 'removeSeatFromRow', row: r })}
+                >
+                  <MinusIcon />
+                </Button>
+                <span className="w-10 text-center tabular-nums">{n}席</span>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`前から${r + 1}番目の行の席を増やす`}
+                  disabled={addSeatToRow(layout, r) === null}
+                  onClick={() => dispatch({ type: 'addSeatToRow', row: r })}
+                >
+                  <PlusIcon />
+                </Button>
+              </span>
+            </li>
+          ))}
+        </ul>
+        <Hint className="mt-1.5">席は生徒から見て右端で増えたり減ったりします。</Hint>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }

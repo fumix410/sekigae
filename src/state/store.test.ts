@@ -76,6 +76,15 @@ describe('reducer', () => {
   });
 });
 
+describe('行ごとの席の増減', () => {
+  it('席を減らすと、その席の生徒とロックが外れる', () => {
+    const s = reducer({ ...base(), layout: { rows: 1, cols: 2, disabled: [] } }, { type: 'removeSeatFromRow', row: 0 });
+    expect(s.layout).toEqual({ rows: 1, cols: 1, disabled: [] });
+    expect(s.assignment).toEqual({ '0-0': 'a' });
+    expect(s.locked).toEqual(['0-0']);
+  });
+});
+
 describe('条件の編集とゴミ箱', () => {
   it('条件を編集すると、同じ位置のまま置き換わる', () => {
     const s = reducer(base(), {
@@ -137,6 +146,22 @@ describe('parseData', () => {
 });
 
 describe('restoreFromExcel', () => {
+  it('ファイルの「教室」シートの使わない席を使う（人が座った席は除く）', () => {
+    const s = reducer(
+      { ...base(), layout: { rows: 6, cols: 6, disabled: ['5-5'] } },
+      {
+        type: 'restoreFromExcel',
+        data: {
+          students: [{ name: 'A', front: false }],
+          seats: { '0-2': 0 },
+          layout: { rows: 3, cols: 3, desk: 'top', disabled: ['0-2', '1-2'] },
+          sizeCertain: true,
+        },
+      },
+    );
+    expect(s.layout).toEqual({ rows: 3, cols: 3, desk: 'top', disabled: ['1-2'] });
+  });
+
   it('同じ名前の生徒は ID を使い回して条件を残し、いない人の条件は消す', () => {
     const s = reducer(
       { ...base(), layout: { rows: 6, cols: 6, disabled: ['0-0', '5-5'] } },

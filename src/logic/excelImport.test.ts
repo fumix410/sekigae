@@ -27,6 +27,9 @@ async function exportAndRead(layout: Layout, assignment: Assignment): Promise<Wo
   return readXlsxFile(file);
 }
 
+/** 「教室」シートがない、以前の形式のファイルにする */
+const withoutRoom = (sheets: WorkbookSheet[]) => sheets.filter((s) => s.sheet !== '教室');
+
 /** 席 → 名前 にして比べやすくする */
 function placed(r: NonNullable<ReturnType<typeof parseExportedWorkbook>>) {
   return Object.fromEntries(Object.entries(r.seats).map(([k, i]) => [k, r.students[i].name]));
@@ -51,18 +54,19 @@ describe('parseExportedWorkbook', () => {
       { name: 'D', front: false },
     ]);
     expect(placed(r)).toEqual({ '0-0': 'A', '0-1': 'C', '1-2': 'B' });
-    expect(r.layout).toEqual({ rows: 2, cols: 3, desk: 'top' });
+    expect(r.layout).toEqual({ rows: 2, cols: 3, desk: 'top', disabled: [] });
+    expect(r.sizeCertain).toBe(true);
   });
 
-  it('教卓が下：180°回転を戻す。列の数は名簿の「席」から割り出す', async () => {
-    const r = parseExportedWorkbook(await exportAndRead({ rows: 3, cols: 4, disabled: [], desk: 'bottom' }, asg))!;
+  it('以前の形式・教卓が下：180°回転を戻す。列の数は名簿の「席」から割り出す', async () => {
+    const r = parseExportedWorkbook(withoutRoom(await exportAndRead({ rows: 3, cols: 4, disabled: [], desk: 'bottom' }, asg)))!;
     expect(placed(r)).toEqual({ '0-0': 'A', '0-1': 'C', '1-2': 'B' });
     expect(r.layout).toEqual({ rows: 3, cols: 4, desk: 'bottom' });
     expect(r.sizeCertain).toBe(true);
   });
 
-  it('後ろや右の空の席だけの行・列は読めないので、今の教室が収まればその大きさを使う', async () => {
-    const sheets = await exportAndRead({ rows: 4, cols: 5, disabled: [] }, asg);
+  it('以前の形式：後ろや右の空の席だけの行・列は読めないので、今の教室が収まればその大きさを使う', async () => {
+    const sheets = withoutRoom(await exportAndRead({ rows: 4, cols: 5, disabled: [] }, asg));
     const guessed = parseExportedWorkbook(sheets)!;
     expect(guessed.layout).toEqual({ rows: 2, cols: 3, desk: 'top' });
     expect(guessed.sizeCertain).toBe(false);
@@ -70,6 +74,20 @@ describe('parseExportedWorkbook', () => {
     expect(withCurrent.layout).toEqual({ rows: 4, cols: 5, desk: 'top' });
     expect(withCurrent.sizeCertain).toBe(true);
   });
+
+  for (const desk of ['top', 'bottom'] as const) {
+    it(`「教室」シートから、行ごとに違う席数と使わない席が戻る（教卓が${desk === 'top' ? '上' : '下'}）`, async () => {
+      // 前の2行は2席、一番後ろだけ3席。空いている右下・後ろの行も含めて戻ること
+      const layout: Layout = { rows: 4, cols: 3, disabled: ['0-2', '1-2', '3-1', '3-2'], desk };
+      const r = parseExportedWorkbook(await exportAndRead(layout, { '0-0': 'a', '2-2': 'b', '1-1': 'c' }))!;
+      expect(r.layout).toEqual({ rows: 4, cols: 3, desk, disabled: ['0-2', '1-2', '3-1', '3-2'] });
+      expect(r.sizeCertain).toBe(true);
+      expect(placed(r)).toEqual({ '0-0': 'A', '2-2': 'B', '1-1': 'C' });
+      // 今の教室の設定が違っても、ファイルの形が優先される
+      const other = parseExportedWorkbook(await exportAndRead(layout, {}), { rows: 6, cols: 6, disabled: [] })!;
+      expect(other.layout).toEqual(r.layout);
+    });
+  }
 
   it('Excel で座席表の名前を入れ替えたら、その配置になる。名簿にない名前は追加', () => {
     const sheets: WorkbookSheet[] = [

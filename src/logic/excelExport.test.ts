@@ -25,7 +25,11 @@ async function roundtrip(layout: Layout, assignment: Assignment) {
   // ブラウザ版の型で作ったシートを Node 版に渡す（中身は同じ）
   const sheets = buildSeatingSheets(students, layout, assignment, date) as Parameters<typeof writeExcelFile>[0];
   await writeExcelFile(sheets).toFile(file);
-  return { grid: await readSheet(file, '座席表'), list: await readSheet(file, '名簿') };
+  return {
+    grid: await readSheet(file, '座席表'),
+    list: await readSheet(file, '名簿'),
+    room: await readSheet(file, '教室'),
+  };
 }
 
 /** 読み戻した行の末尾の空セルを揃えて比べやすくする */
@@ -78,5 +82,18 @@ describe('buildSeatingSheets', () => {
       [3, 'C', '（未配置）', null],
       [4, 'D', '（未配置）', null],
     ]);
+  });
+
+  it('教室シート：行数・列数・教卓の位置・使わない席', async () => {
+    const { room } = await roundtrip({ rows: 3, cols: 3, disabled: ['1-2', '0-2'], desk: 'bottom' }, {});
+    expect(room.map((r) => pad(r, 2))).toEqual([
+      ['前後（行）', 3],
+      ['横（列）', 3],
+      ['教卓の位置', '下'],
+      ['使わない席', '前から1番目・左から3番目'],
+      [null, '前から2番目・左から3番目'],
+    ]);
+    const { room: none } = await roundtrip({ rows: 2, cols: 2, disabled: [] }, {});
+    expect(pad(none[3], 2)).toEqual(['使わない席', 'なし']);
   });
 });

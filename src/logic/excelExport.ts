@@ -7,7 +7,7 @@ type BrowserSheet = Sheet<File | Blob | ArrayBuffer>;
 
 const BORDER = { borderColor: '#555555', borderStyle: 'thin' } as const;
 
-/** 座席表を Excel のシート（座席表・名簿の2枚）にする */
+/** 座席表を Excel のシート（座席表・名簿・教室の3枚）にする */
 export function buildSeatingSheets(students: Student[], layout: Layout, assignment: Assignment, date = new Date()): BrowserSheet[] {
   const nameOf = new Map(students.map((s) => [s.id, s.name]));
   const disabled = new Set(layout.disabled);
@@ -65,6 +65,22 @@ export function buildSeatingSheets(students: Student[], layout: Layout, assignme
     }),
   ];
 
+  // 教室の形。座席表の灰色の席（使わない席）は色を読み戻せないので、ここに文字で残す
+  const label = { fontWeight: 'bold', backgroundColor: '#DDEBF7', ...BORDER } as const;
+  const disabledSeats = [...layout.disabled].sort((x, y) => {
+    const [a, b] = [x, y].map((k) => k.split('-').map(Number));
+    return a[0] - b[0] || a[1] - b[1];
+  });
+  const room: SheetData = [
+    [{ value: '前後（行）', ...label }, { value: layout.rows, ...BORDER }],
+    [{ value: '横（列）', ...label }, { value: layout.cols, ...BORDER }],
+    [{ value: '教卓の位置', ...label }, { value: deskBottom ? '下' : '上', ...BORDER }],
+    ...(disabledSeats.length > 0 ? disabledSeats : [null]).map((k, i): Cell[] => [
+      i === 0 ? { value: '使わない席', ...label } : { value: '', ...BORDER },
+      { value: k ? seatLabel(k) : 'なし', ...BORDER },
+    ]),
+  ];
+
   return [
     {
       data: grid,
@@ -77,6 +93,11 @@ export function buildSeatingSheets(students: Student[], layout: Layout, assignme
       sheet: '名簿',
       stickyRowsCount: 1,
       columns: [{ width: 6 }, { width: 16 }, { width: 24 }, { width: 10 }],
+    },
+    {
+      data: room,
+      sheet: '教室',
+      columns: [{ width: 14 }, { width: 24 }],
     },
   ];
 }

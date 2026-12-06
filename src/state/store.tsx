@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useReducer } from 'react';
 import type { Dispatch, ReactNode } from 'react';
 import type { Assignment, Constraint, DeskPosition, Layout, SeatKey, Settings, Student } from '../types';
-import { inBounds, isEnabled, parseSeat } from '../logic/geometry';
+import { addSeatToRow, inBounds, isEnabled, parseSeat, removeSeatFromRow } from '../logic/geometry';
 import type { RosterEntry } from '../logic/roster';
 import type { ExcelRestore } from '../logic/excelImport';
 
@@ -51,6 +51,8 @@ export type Action =
   | { type: 'clearStudents' }
   | { type: 'resizeLayout'; rows: number; cols: number }
   | { type: 'toggleDisabled'; seat: SeatKey }
+  | { type: 'addSeatToRow'; row: number }
+  | { type: 'removeSeatFromRow'; row: number }
   | { type: 'setDesk'; desk: DeskPosition }
   | { type: 'updateSettings'; patch: Partial<Settings> }
   | { type: 'addConstraint'; constraint: Constraint }
@@ -142,6 +144,24 @@ export function reducer(state: AppState, action: Action): AppState {
         assignment,
         locked: state.locked.filter((k) => k !== action.seat),
         undo: [],
+      };
+    }
+    case 'addSeatToRow': {
+      const layout = addSeatToRow(state.layout, action.row);
+      return layout ? { ...state, layout } : state;
+    }
+    case 'removeSeatFromRow': {
+      const res = removeSeatFromRow(state.layout, action.row);
+      if (!res) return state;
+      const assignment = { ...state.assignment };
+      const hadStudent = res.removed in assignment;
+      delete assignment[res.removed];
+      return {
+        ...state,
+        layout: res.layout,
+        assignment,
+        locked: state.locked.filter((k) => k !== res.removed),
+        undo: hadStudent ? [] : state.undo,
       };
     }
     case 'setDesk':
@@ -253,7 +273,7 @@ function restoreFromExcel(state: AppState, data: ExcelRestore): AppState {
     return { id, name: e.name.trim(), front: e.front };
   });
   const ids = new Set(students.map((s) => s.id));
-  const { rows, cols, desk } = data.layout;
+  const { rows, cols, desk, disabled: fileDisabled } = data.layout;
   const assignment: Assignment = {};
   for (const [k, i] of Object.entries(data.seats)) assignment[k] = students[i].id;
   const layout: Layout = {
@@ -261,8 +281,10 @@ function restoreFromExcel(state: AppState, data: ExcelRestore): AppState {
     rows,
     cols,
     desk,
-    // 使わない席は、今の設定のうち人が座っていない席だけ残す
-    disabled: state.layout.disabled.filter((k) => inBounds({ ...state.layout, rows, cols }, parseSeat(k)) && !(k in assignment)),
+    // 使わない席は、ファイルの「教室」シートにあればそれを、なければ今の設定を使う（人が座った席は除く）
+    disabled: (fileDisabled ?? state.layout.disabled).filter(
+      (k) => inBounds({ ...state.layout, rows, cols }, parseSeat(k)) && !(k in assignment),
+    ),
   };
   const keepIds = (a: Assignment): Assignment =>
     Object.fromEntries(Object.entries(a).filter(([k, id]) => ids.has(id) && isEnabled(layout, k)));
