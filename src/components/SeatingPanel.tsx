@@ -21,7 +21,7 @@ import { toast } from 'sonner';
 import { useStore } from '../state/store';
 import { SeatGrid } from './SeatGrid';
 import { assign } from '../logic/seating';
-import { findViolations } from '../logic/constraints';
+import { findViolations, PRIORITY_LABELS } from '../logic/constraints';
 import { enabledSeats } from '../logic/geometry';
 import type { SeatKey } from '../types';
 import { cn } from '@/lib/utils';
@@ -225,7 +225,12 @@ export function SeatingPanel({ editingSeats, onDoneEditing }: Props) {
                 <AlertDescription className="text-warn-foreground/90">
                   <ul className="list-disc pl-4">
                     {violations.map((v) => (
-                      <li key={v.key}>{v.message}</li>
+                      <li key={v.key}>
+                        {v.message}
+                        {v.priority && v.priority !== 'normal' && (
+                          <span className="ml-1 text-xs opacity-75">（優先度：{PRIORITY_LABELS[v.priority]}）</span>
+                        )}
+                      </li>
                     ))}
                   </ul>
                 </AlertDescription>

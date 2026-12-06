@@ -12,6 +12,7 @@ Desktop.ini
 node_modules/
 dist/
 *.log
+*.tsbuildinfo
 
 # Presentation materials (videos, screenshots)
 席替えアプリ/

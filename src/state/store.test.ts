@@ -76,6 +76,39 @@ describe('reducer', () => {
   });
 });
 
+describe('条件の編集とゴミ箱', () => {
+  it('条件を編集すると、同じ位置のまま置き換わる', () => {
+    const s = reducer(base(), {
+      type: 'updateConstraint',
+      constraint: { id: 'x', type: 'apart', a: 'a', b: 'c', gap: 2, priority: 'high' },
+    });
+    expect(s.constraints).toEqual([{ id: 'x', type: 'apart', a: 'a', b: 'c', gap: 2, priority: 'high' }]);
+  });
+
+  it('削除した条件はゴミ箱に入り、元に戻せる', () => {
+    let s = reducer(base(), { type: 'removeConstraint', id: 'x' });
+    expect(s.constraints).toEqual([]);
+    expect(s.trash.map((c) => c.id)).toEqual(['x']);
+    s = reducer(s, { type: 'restoreConstraint', id: 'x' });
+    expect(s.constraints.map((c) => c.id)).toEqual(['x']);
+    expect(s.trash).toEqual([]);
+  });
+
+  it('ゴミ箱から完全に削除できる', () => {
+    let s = reducer(base(), { type: 'removeConstraint', id: 'x' });
+    s = reducer(s, { type: 'deleteFromTrash', id: 'x' });
+    expect(s.trash).toEqual([]);
+    s = reducer(reducer(base(), { type: 'removeConstraint', id: 'x' }), { type: 'emptyTrash' });
+    expect(s.trash).toEqual([]);
+  });
+
+  it('生徒を削除すると、その生徒のゴミ箱の条件も消える', () => {
+    let s = reducer(base(), { type: 'removeConstraint', id: 'x' });
+    s = reducer(s, { type: 'removeStudent', id: 'b' });
+    expect(s.trash).toEqual([]);
+  });
+});
+
 describe('parseData', () => {
   it('以前の形式（性別あり・教卓の設定なし）を読み込める', () => {
     const old = {
@@ -92,6 +125,7 @@ describe('parseData', () => {
     expect(d.students).toEqual([{ id: 'a', name: 'A', front: true }]);
     expect(d.settings).toEqual({ frontRows: 1 });
     expect(d.layout.desk ?? 'top').toBe('top');
+    expect(d.trash).toEqual([]);
     expect(d.assignment).toEqual({ '0-0': 'a' });
   });
 

@@ -7,6 +7,7 @@ import type { ExcelRestore } from '../logic/excelImport';
 
 const STORAGE_KEY = 'sekigae:v1';
 const UNDO_LIMIT = 50;
+const TRASH_LIMIT = 50;
 
 export interface AppData {
   version: 1;
@@ -14,6 +15,8 @@ export interface AppData {
   layout: Layout;
   settings: Settings;
   constraints: Constraint[];
+  /** 削除した条件（新しい順）。ここから元に戻せる */
+  trash: Constraint[];
   assignment: Assignment;
   locked: SeatKey[];
   confirmed: { assignment: Assignment; at: string } | null;
@@ -29,6 +32,7 @@ export const initialData: AppData = {
   layout: { rows: 6, cols: 6, disabled: [] },
   settings: { frontRows: 2 },
   constraints: [],
+  trash: [],
   assignment: {},
   locked: [],
   confirmed: null,
@@ -50,7 +54,11 @@ export type Action =
   | { type: 'setDesk'; desk: DeskPosition }
   | { type: 'updateSettings'; patch: Partial<Settings> }
   | { type: 'addConstraint'; constraint: Constraint }
+  | { type: 'updateConstraint'; constraint: Constraint }
   | { type: 'removeConstraint'; id: string }
+  | { type: 'restoreConstraint'; id: string }
+  | { type: 'deleteFromTrash'; id: string }
+  | { type: 'emptyTrash' }
   | { type: 'setAssignment'; assignment: Assignment }
   | { type: 'swapSeats'; from: SeatKey; to: SeatKey }
   | { type: 'placeStudent'; id: string; seat: SeatKey }
@@ -72,6 +80,9 @@ function withAssignment(state: AppState, assignment: Assignment, locked = state.
     undo: [...state.undo, state.assignment].slice(-UNDO_LIMIT),
   };
 }
+
+/** 生徒 id に関係しない条件だけ残す */
+const notAbout = (id: string) => (c: Constraint) => c.a !== id && !('b' in c && c.b === id);
 
 function withoutStudent(a: Assignment, id: string): Assignment {
   return Object.fromEntries(Object.entries(a).filter(([, v]) => v !== id));
@@ -95,12 +106,13 @@ export function reducer(state: AppState, action: Action): AppState {
       return {
         ...state,
         students: state.students.filter((s) => s.id !== action.id),
-        constraints: state.constraints.filter((c) => c.a !== action.id && !('b' in c && c.b === action.id)),
+        constraints: state.constraints.filter(notAbout(action.id)),
+        trash: state.trash.filter(notAbout(action.id)),
         assignment: withoutStudent(state.assignment, action.id),
         undo: [],
       };
     case 'clearStudents':
-      return { ...state, students: [], constraints: [], assignment: {}, locked: [], undo: [] };
+      return { ...state, students: [], constraints: [], trash: [], assignment: {}, locked: [], undo: [] };
     case 'resizeLayout': {
       const layout: Layout = {
         ...state.layout,
@@ -138,8 +150,33 @@ export function reducer(state: AppState, action: Action): AppState {
       return { ...state, settings: { ...state.settings, ...action.patch } };
     case 'addConstraint':
       return { ...state, constraints: [...state.constraints, action.constraint] };
-    case 'removeConstraint':
-      return { ...state, constraints: state.constraints.filter((c) => c.id !== action.id) };
+    case 'updateConstraint':
+      return {
+        ...state,
+        constraints: state.constraints.map((c) => (c.id === action.constraint.id ? action.constraint : c)),
+      };
+    case 'removeConstraint': {
+      const removed = state.constraints.find((c) => c.id === action.id);
+      if (!removed) return state;
+      return {
+        ...state,
+        constraints: state.constraints.filter((c) => c.id !== action.id),
+        trash: [removed, ...state.trash].slice(0, TRASH_LIMIT),
+      };
+    }
+    case 'restoreConstraint': {
+      const restored = state.trash.find((c) => c.id === action.id);
+      if (!restored) return state;
+      return {
+        ...state,
+        constraints: [...state.constraints, restored],
+        trash: state.trash.filter((c) => c.id !== action.id),
+      };
+    }
+    case 'deleteFromTrash':
+      return { ...state, trash: state.trash.filter((c) => c.id !== action.id) };
+    case 'emptyTrash':
+      return { ...state, trash: [] };
     case 'setAssignment':
       return withAssignment(state, action.assignment);
     case 'swapSeats': {
@@ -229,14 +266,15 @@ function restoreFromExcel(state: AppState, data: ExcelRestore): AppState {
   };
   const keepIds = (a: Assignment): Assignment =>
     Object.fromEntries(Object.entries(a).filter(([k, id]) => ids.has(id) && isEnabled(layout, k)));
+  const keepConstraint = (c: Constraint) =>
+    ids.has(c.a) && (!('b' in c) || ids.has(c.b)) && (c.type !== 'fixedSeat' || isEnabled(layout, c.seat));
   const confirmed = state.confirmed && { ...state.confirmed, assignment: keepIds(state.confirmed.assignment) };
   return {
     ...state,
     students,
     layout,
-    constraints: state.constraints.filter(
-      (c) => ids.has(c.a) && (!('b' in c) || ids.has(c.b)) && (c.type !== 'fixedSeat' || isEnabled(layout, c.seat)),
-    ),
+    constraints: state.constraints.filter(keepConstraint),
+    trash: state.trash.filter(keepConstraint),
     assignment,
     locked: [],
     confirmed: confirmed && Object.keys(confirmed.assignment).length > 0 ? confirmed : null,
@@ -258,6 +296,7 @@ export function parseData(raw: unknown): AppData | null {
     ...initialData,
     ...d,
     students,
+    trash: Array.isArray(d.trash) ? d.trash : [],
     layout: { ...initialData.layout, ...d.layout },
     settings,
   } as AppData;

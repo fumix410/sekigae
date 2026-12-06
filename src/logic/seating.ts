@@ -1,5 +1,5 @@
 import type { Assignment, Constraint, Layout, SeatKey, Settings, Student, Violation } from '../types';
-import { checkConstraint, effectiveConstraints, findViolations, partnerOf } from './constraints';
+import { checkConstraint, effectiveConstraints, findViolations, partnerOf, priorityWeight, violationScore } from './constraints';
 import { enabledSeats, isEnabled, parseSeat, seatKey } from './geometry';
 import type { Pos } from './geometry';
 
@@ -106,59 +106,78 @@ export function assign(input: AssignInput): AssignResult {
     posOf.delete(id);
   };
 
-  /** 生徒 id を席 k に置いたときに新たに生じる違反の数 */
-  const cost = (id: string, k: SeatKey, stopAtFirst: boolean): number => {
+  /**
+   * 生徒 id を席 k に置いたときに新たに生じる違反の重みの合計。
+   * 重みが [min, max) の条件だけを数える。
+   */
+  const cost = (id: string, k: SeatKey, stopAtFirst: boolean, min = 0, max = Infinity): number => {
     const p = parseSeat(k);
     const lookup = (x: string) => (x === id ? p : posOf.get(x));
     let n = 0;
     for (const c of byStudent.get(id)!) {
+      const w = priorityWeight(c);
+      if (w < min || w >= max) continue;
       const r = checkConstraint(c, lookup);
-      if (r === false) n++;
-      else if (r === null && c.type === 'together') {
+      let bad = r === false;
+      if (r === null && c.type === 'together') {
         // 相手がまだ未配置なら、左右に空席が残っている必要がある
-        const hasFreeSide = [p.c - 1, p.c + 1].some((cc) => {
+        bad = ![p.c - 1, p.c + 1].some((cc) => {
           const nk = seatKey(p.r, cc);
           return isEnabled(layout, nk) && !(nk in assignment);
         });
-        if (!hasFreeSide) n++;
       }
+      if (bad) n += w;
       if (n > 0 && stopAtFirst) return n;
     }
     return n;
   };
 
+  const finish = (result: Assignment): AssignResult => ({
+    assignment: result,
+    violations: findViolations(students, layout, input.constraints, settings, result),
+  });
+
   // --- 1. ランダム再スタート付きバックトラッキング ---
+  // まず全条件を守る配置を探し、無理なら優先度の低い条件から順に「守れたら守る」扱いへ下げて探し直す
+  const weights = [...new Set(cons.map(priorityWeight))].sort((x, y) => x - y);
+  const tiers = [0, ...weights.slice(1)]; // 必ず守る条件の重みの下限
   if (remaining.length <= freeSeats.length) {
-    let totalSteps = 0;
-    while (totalSteps < maxSteps) {
-      reset();
-      const order = makeOrder();
-      let steps = 0;
-      const bt = (i: number): boolean => {
-        if (i === order.length) return true;
-        const id = order[i];
-        for (const k of shuffle(freeSeats, rng)) {
-          if (k in assignment) continue;
-          if (++steps > RESTART_STEPS) return false;
-          if (cost(id, k, true) > 0) continue;
-          place(id, k);
-          if (bt(i + 1)) return true;
-          unplace(id, k);
-          if (steps > RESTART_STEPS) return false;
-        }
-        return false;
-      };
-      const ok = bt(0);
-      totalSteps += steps;
-      if (ok) {
-        const result = { ...assignment };
-        return { assignment: result, violations: findViolations(students, layout, input.constraints, settings, result) };
+    for (const [ti, min] of tiers.entries()) {
+      const budget = ti === 0 ? maxSteps : Math.floor(maxSteps / 2);
+      let totalSteps = 0;
+      while (totalSteps < budget) {
+        reset();
+        const order = makeOrder();
+        let steps = 0;
+        const bt = (i: number): boolean => {
+          if (i === order.length) return true;
+          const id = order[i];
+          let candidates = shuffle(freeSeats, rng).filter((k) => !(k in assignment));
+          if (min > 0) {
+            // 守れたら守る条件：違反の少ない席から試す
+            const soft = new Map(candidates.map((k) => [k, cost(id, k, false, 0, min)]));
+            candidates = candidates.sort((x, y) => soft.get(x)! - soft.get(y)!);
+          }
+          for (const k of candidates) {
+            if (++steps > RESTART_STEPS) return false;
+            if (cost(id, k, true, min) > 0) continue;
+            place(id, k);
+            if (bt(i + 1)) return true;
+            unplace(id, k);
+            if (steps > RESTART_STEPS) return false;
+          }
+          return false;
+        };
+        const ok = bt(0);
+        totalSteps += steps;
+        if (ok) return finish({ ...assignment });
       }
     }
   }
 
-  // --- 2. 見つからなければ、違反が最も少ない配置を貪欲法で探す ---
+  // --- 2. 見つからなければ、違反の重みが最も小さい配置を貪欲法で探す ---
   let best: AssignResult | null = null;
+  let bestScore = Infinity;
   for (let t = 0; t < GREEDY_TRIES; t++) {
     reset();
     for (const id of makeOrder()) {
@@ -176,10 +195,13 @@ export function assign(input: AssignInput): AssignResult {
       if (bestSeat === null) break; // 席が足りない
       place(id, bestSeat);
     }
-    const result = { ...assignment };
-    const violations = findViolations(students, layout, input.constraints, settings, result);
-    if (!best || violations.length < best.violations.length) best = { assignment: result, violations };
-    if (violations.length === 0) break;
+    const result = finish({ ...assignment });
+    const score = violationScore(result.violations);
+    if (score < bestScore) {
+      best = result;
+      bestScore = score;
+    }
+    if (score === 0) break;
   }
   return best!;
 }

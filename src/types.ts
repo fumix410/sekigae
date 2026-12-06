@@ -24,12 +24,23 @@ export interface Settings {
   frontRows: number;
 }
 
-export type Constraint =
-  | { id: string; type: 'fixedSeat'; a: string; seat: SeatKey }
-  | { id: string; type: 'frontRows'; a: string; rows: number }
-  | { id: string; type: 'notAdjacent'; a: string; b: string; diagonal: boolean }
-  | { id: string; type: 'apart'; a: string; b: string; gap: number }
-  | { id: string; type: 'together'; a: string; b: string };
+/** 条件の優先度。すべてを満たせないときは、優先度の低い条件から破る */
+export type Priority = 'high' | 'normal' | 'low';
+
+interface ConstraintBase {
+  id: string;
+  /** 未指定は 'normal'（以前のデータとの互換のため省略可） */
+  priority?: Priority;
+}
+
+export type Constraint = ConstraintBase &
+  (
+    | { type: 'fixedSeat'; a: string; seat: SeatKey }
+    | { type: 'frontRows'; a: string; rows: number }
+    | { type: 'notAdjacent'; a: string; b: string; diagonal: boolean }
+    | { type: 'apart'; a: string; b: string; gap: number }
+    | { type: 'together'; a: string; b: string }
+  );
 
 export type ConstraintType = Constraint['type'];
 
@@ -40,4 +51,5 @@ export interface Violation {
   key: string;
   message: string;
   studentIds: string[];
+  priority?: Priority;
 }

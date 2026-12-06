@@ -1,8 +1,30 @@
-import type { Assignment, Constraint, Layout, Settings, Student, Violation } from '../types';
+import type { Assignment, Constraint, Layout, Priority, Settings, Student, Violation } from '../types';
 import { chebyshev, isEnabled, isSideBySide, manhattan, parseSeat, seatLabel } from './geometry';
 import type { Pos } from './geometry';
 
 export type PosLookup = (id: string) => Pos | undefined;
+
+export const PRIORITY_LABELS: Record<Priority, string> = { high: '高', normal: '中', low: '低' };
+
+export const PRIORITIES: Priority[] = ['high', 'normal', 'low'];
+
+export function priorityOf(c: Constraint): Priority {
+  return c.priority ?? 'normal';
+}
+
+/**
+ * 違反したときの重み。1件の「高」は「中」を何件破ってでも守る、という順になるよう桁を分ける。
+ */
+const WEIGHTS: Record<Priority, number> = { high: 10_000, normal: 100, low: 1 };
+
+export function priorityWeight(c: Constraint): number {
+  return WEIGHTS[priorityOf(c)];
+}
+
+/** 違反の重みの合計（小さいほど良い配置） */
+export function violationScore(violations: Violation[]): number {
+  return violations.reduce((sum, v) => sum + (v.key === 'unseated' ? 1_000_000 : WEIGHTS[v.priority ?? 'normal']), 0);
+}
 
 export function partnerOf(c: Constraint): string | undefined {
   return 'b' in c ? c.b : undefined;
@@ -93,14 +115,23 @@ export function findViolations(
         key: c.id,
         message: `${describeConstraint(c, nameOf)}：その席は使えません`,
         studentIds: [c.a],
+        priority: priorityOf(c),
       });
       continue;
     }
     if (checkConstraint(c, pos) === false) {
       const b = partnerOf(c);
-      out.push({ key: c.id, message: describeConstraint(c, nameOf), studentIds: b ? [c.a, b] : [c.a] });
+      out.push({
+        key: c.id,
+        message: describeConstraint(c, nameOf),
+        studentIds: b ? [c.a, b] : [c.a],
+        priority: priorityOf(c),
+      });
     }
   }
+  // 優先度の高い違反から並べる（同じ優先度の中では条件の順）
+  const rank = (v: Violation) => PRIORITIES.indexOf(v.priority ?? 'normal');
+  out.sort((x, y) => rank(x) - rank(y));
 
   const unseated = students.filter((s) => !posMap.has(s.id));
   if (unseated.length > 0) {

@@ -95,4 +95,28 @@ describe('assign', () => {
     expect(pos.s1.r).toBe(pos.s2.r);
     expect(Math.abs(pos.s1.c - pos.s2.c)).toBe(1);
   });
+
+  it('両立しない条件では、優先度の高い条件を守る', () => {
+    const students = makeStudents(20);
+    for (const [together, apart] of [
+      ['high', 'low'],
+      ['low', 'high'],
+    ] as const) {
+      const constraints: Constraint[] = [
+        { id: 't', type: 'together', a: 's1', b: 's2', priority: together },
+        { id: 'n', type: 'notAdjacent', a: 's1', b: 's2', diagonal: false, priority: apart },
+      ];
+      for (const seed of [1, 2, 3]) {
+        const { violations } = assign({
+          students,
+          layout: layout6x6,
+          constraints,
+          settings,
+          rng: seededRng(seed),
+          maxSteps: 20_000,
+        });
+        expect(violations.map((v) => v.key)).toEqual([together === 'high' ? 'n' : 't']);
+      }
+    }
+  });
 });
